@@ -5,7 +5,7 @@
 
 Custom 2.5–3.75 bpw vector-quantization (`VQ4_8`, `VQ4_10`, `VQ4_12`, `VQ4_15`) CUDA kernels for `llama.cpp`, speculative-decoding graph-slot caching (`LLAMA_GRAPH_SLOTS=1`), formal Lean 4 verification of bit-packing and shared KV-bank bounds, native PyTorch LoRA + online RL training scripts, a C++ MoE/Engram activation tracer, and an isolated Docker evaluation harness — built to run 26B–35B MoE coding agents at 95K–131K context on a single 24 GiB RTX 4090.
 
-Read the full technical write-up: **[https://whoekage.github.io](https://whoekage.github.io)**
+Read the full technical write-up: **[https://whoekage.github.io](https://whoekage.github.io)** · Model checkpoints & adapters: **[https://huggingface.co/whoekage](https://huggingface.co/whoekage)**
 
 ## Architecture Overview
 
