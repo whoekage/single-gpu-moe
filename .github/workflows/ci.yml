@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Python syntax check (py_compile)
+        run: python3 -m py_compile lb/*.py eval/*.py
+
+      - name: Bash syntax check (bash -n)
+        run: bash -n eval/box.sh viz/build_tracer.sh
+
+      - name: Lean 4 hygiene check (zero sorry / admit)
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          files = sorted(pathlib.Path("proofs/Proofs").glob("*.lean"))
+          assert files, "No Lean proof files found in proofs/Proofs/"
+          bad = []
+          for f in files:
+              for lineno, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+                  code = line.split("--", 1)[0]
+                  if re.search(r"\b(sorry|admit)\b", code):
+                      bad.append(f"{f}:{lineno}: {line.strip()}")
+          if bad:
+              print("Lean hygiene failed:", *bad, sep="\n", file=sys.stderr)
+              sys.exit(1)
+          print(f"Lean hygiene passed ({len(files)} files, 0 sorry/admit).")
+          PY
+
+      - name: Repository leak-guard check
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          rules = [
+              ("host_home_path", re.compile("/" + "home/[A-Za-z0-9_-]+/", re.I)),
+              ("variant_tag_1", re.compile(r"\b" + "un" + "bound" + r"\b", re.I)),
+              ("variant_tag_2", re.compile(r"\b" + "here" + "tic" + r"\b", re.I)),
+              ("variant_tag_3", re.compile(r"\b" + "un" + "censor" + r"\w*\b", re.I)),
+              ("variant_tag_4", re.compile(r"\b" + "abli" + "terat" + r"\w*\b", re.I)),
+              ("private_eval_ref", re.compile("refu" + "sal_20", re.I)),
+              ("private_session_url", re.compile("claude\\.ai/code/" + "session_", re.I)),
+              ("api_secret_token", re.compile(r"\b(" + "sk-[A-Za-z0-9]{20,}|" + "hf_[A-Za-z0-9]{20,}|" + "ghp_[A-Za-z0-9]{20,}|" + "AKIA[0-9A-Z]{16})\b")),
+          ]
+
+          hits = []
+          scanned = 0
+          for p in sorted(pathlib.Path(".").rglob("*")):
+              if ".git" in p.parts or not p.is_file():
+                  continue
+              try:
+                  text = p.read_text(encoding="utf-8", errors="strict")
+              except UnicodeDecodeError:
+                  continue
+              scanned += 1
+              for lineno, line in enumerate(text.splitlines(), 1):
+                  for name, pat in rules:
+                      if pat.search(line):
+                          hits.append(f"{p}:{lineno} [{name}]: {line.strip()[:120]}")
+          if hits:
+              print("Leak-guard failed:", *hits, sep="\n", file=sys.stderr)
+              sys.exit(1)
+          print(f"Leak-guard passed ({scanned} text files scanned, 0 hits).")
+          PY

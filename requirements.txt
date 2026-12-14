@@ -1,0 +1,4 @@
+torch>=2.2
+numpy>=1.26
+gguf>=0.10
+requests>=2.31

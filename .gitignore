@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# CUDA / C++ builds
+build/
+build-cuda/
+llama.cpp/
+viz/bin/
+*.o
+*.so
+*.a
+
+# Lean 4
+proofs/.lake/
+
+# Model weights, caches, and run artifacts
+*.gguf
+*.gguf.tmp
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.npy
+*.npz
+cache/
+weights/
+runs/
+out/
+eval/out/
+gpu.busy
+
+# Editor / OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
