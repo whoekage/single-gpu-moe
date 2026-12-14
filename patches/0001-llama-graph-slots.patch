@@ -1,0 +1,158 @@
+From 75fc395d0ceed5b864c7410cb890d07c720a383b Mon Sep 17 00:00:00 2001
+From: Independent Researcher <researcher@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 13:02:00 +0500
+Subject: [PATCH] llama: graph slots for a varying batch size
+ (LLAMA_GRAPH_SLOTS=1)
+
+With speculative decoding cut by confidence (--spec-draft-p-min) the target batch size changes from step to step, so the graph
+was rebuilt on every decode and the CUDA graph was never reused: about 3.5 ms of a 20 ms step. With LLAMA_GRAPH_SLOTS=1 the
+context keeps one scheduler and one pair of graph results per batch size up to 16 and switches between them; other sizes share
+slot 0. Slots are dropped wherever the previous graph was dropped (reserve, memory update, optimizer graph). Off by default.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ src/llama-context.cpp | 58 +++++++++++++++++++++++++++++++++++++++++++
+ src/llama-context.h   | 16 ++++++++++++
+ 2 files changed, 74 insertions(+)
+
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 4485e4436..ece76c3d7 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -377,6 +377,9 @@ llama_context::llama_context(
+         const char * LLAMA_GRAPH_REUSE_DISABLE = getenv("LLAMA_GRAPH_REUSE_DISABLE");
+         graph_reuse_disable = LLAMA_GRAPH_REUSE_DISABLE ? (atoi(LLAMA_GRAPH_REUSE_DISABLE) != 0) : graph_reuse_disable;
+ 
++        const char * LLAMA_GRAPH_SLOTS = getenv("LLAMA_GRAPH_SLOTS");
++        gf_slots_enable = LLAMA_GRAPH_SLOTS && atoi(LLAMA_GRAPH_SLOTS) != 0;
++
+         if (graph_reuse_disable) {
+             LLAMA_LOG_WARN("%s: graph reuse disabled\n", __func__);
+         }
+@@ -786,6 +789,7 @@ void llama_context::sched_reserve() {
+ 
+     LLAMA_LOG_DEBUG("%s: max_nodes = %zu\n", __func__, max_nodes);
+ 
++    gf_slots_clear();
+     gf_res_prev_active = nullptr;
+ 
+     gf_res_reserve->set_max_nodes(max_nodes);
+@@ -1038,6 +1042,7 @@ bool llama_context::memory_update(bool optimize) {
+ 
+         // reset the previous graph results to make sure that they won't be reused
+         // TODO: make mctx->apply() report if a graph reserve is needed, then reset graph results only if the memory module reset the scheduler
++        gf_slots_clear();
+         for (auto & res : gf_res_prev) {
+             res->reset();
+         }
+@@ -1819,6 +1824,52 @@ bool llama_context::set_adapter_cvec(
+     return res;
+ }
+ 
++// back to the main slot, parked slots are dropped (their graphs must not be reused after the memory or the scheduler changed)
++void llama_context::gf_slots_clear() {
++    if (gf_slot_cur != 0) {
++        gf_slot_select(0);
++    }
++    if (!gf_slots.empty()) {
++        synchronize();
++        gf_slots.clear();
++    }
++}
++
++void llama_context::gf_slot_select(uint32_t n_tokens) {
++    if (n_tokens == gf_slot_cur) {
++        return;
++    }
++
++    // park the current slot
++    {
++        gf_slot cur;
++        cur.n_tokens = gf_slot_cur;
++        cur.sched    = std::move(sched);
++        cur.res      = std::move(gf_res_prev);
++        cur.active   = gf_res_prev_active;
++        gf_slots.push_back(std::move(cur));
++    }
++
++    auto it = std::find_if(gf_slots.begin(), gf_slots.end(), [&](const gf_slot & s) { return s.n_tokens == n_tokens && s.sched; });
++    if (it != gf_slots.end()) {
++        sched              = std::move(it->sched);
++        gf_res_prev        = std::move(it->res);
++        gf_res_prev_active = it->active;
++        gf_slots.erase(it);
++    } else {
++        // a new slot: its scheduler allocates its (small) compute buffers on the first graph
++        sched.reset(ggml_backend_sched_new(
++                backend_ptrs.data(), backend_buft.data(), backend_ptrs.size(), sched_params_cur.max_nodes, sched_params_cur.parallel, sched_params_cur.op_offload));
++        ggml_backend_sched_set_copy_callback(sched.get(), sched_copy_experts, this);
++        ggml_backend_sched_set_realloc_callback(sched.get(), sched_graph_realloc, this);
++        for (auto & res : gf_res_prev) {
++            res = std::make_unique<llm_graph_result>(sched_params_cur.max_nodes);
++        }
++        gf_res_prev_active = nullptr;
++    }
++    gf_slot_cur = n_tokens;
++}
++
+ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype, llama_memory_context_i * mctx, ggml_status & ret) {
+     if (mctx && !mctx->apply()) {
+         LLAMA_LOG_ERROR("%s: failed to apply memory context\n", __func__);
+@@ -1826,6 +1877,10 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+         return nullptr;
+     }
+ 
++    if (gf_slots_enable) {
++        gf_slot_select(ubatch.n_tokens <= 16 ? ubatch.n_tokens : 0);
++    }
++
+     auto * res = get_gf_res_prev();
+     auto * gf  = res->get_gf();
+ 
+@@ -3040,6 +3095,8 @@ ggml_cgraph * llama_context::graph_reserve(
+         LLAMA_LOG_DEBUG("%s: making n_tokens a multiple of n_seqs - n_tokens = %u, n_seqs = %u, n_outputs = %u\n", __func__, n_tokens, n_seqs, n_outputs);
+     }
+ 
++    gf_slots_clear();
++
+     ggml_backend_sched_reset(sched.get());
+ 
+     // when the scheduler is reset, we cannot reuse old graphs, so we reset the previous graph results
+@@ -4363,6 +4420,7 @@ void llama_context::opt_epoch_iter(
+ 
+             const auto gparams = graph_params(res, ubatch, mctx.get(), ctx_type_to_graph_type(cparams.ctx_type));
+ 
++            gf_slots_clear();
+             // the optimizer graph is allocated outside sched, so the next decode must rebuild
+             gf_res_prev_active = nullptr;
+             res->reset();
+diff --git a/src/llama-context.h b/src/llama-context.h
+index e7ababe51..1e01eebf5 100644
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -463,6 +463,22 @@ private:
+ 
+     llm_graph_result * gf_res_prev_active = nullptr;
+ 
++    // graph slots (env LLAMA_GRAPH_SLOTS=1): one scheduler + graph results per small batch size, so that batches whose
++    // size changes from call to call (speculative decoding with a variable draft length) keep reusing their graphs
++    // instead of rebuilding and reallocating one graph every time. The members above always hold the current slot.
++    struct gf_slot {
++        uint32_t                            n_tokens = 0; // 0 = the main slot (reserved, serves every large batch)
++        ggml_backend_sched_ptr              sched;
++        std::array<llm_graph_result_ptr, 2> res;
++        llm_graph_result *                  active = nullptr;
++    };
++    std::vector<gf_slot> gf_slots;        // parked slots
++    uint32_t             gf_slot_cur = 0; // key of the current slot
++    bool                 gf_slots_enable = false;
++
++    void gf_slot_select(uint32_t n_tokens);
++    void gf_slots_clear();
++
+     // host buffer for the model output (logits and embeddings)
+     ggml_backend_buffer_ptr buf_output;
+ 
+-- 
+2.53.0
+
