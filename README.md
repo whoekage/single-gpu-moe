@@ -3,9 +3,9 @@
 [![CI](https://github.com/whoekage/single-gpu-moe/actions/workflows/ci.yml/badge.svg)](https://github.com/whoekage/single-gpu-moe/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Custom 2.5–3.75 bpw vector-quantization (`VQ4_8`, `VQ4_10`, `VQ4_12`, `VQ4_15`) CUDA kernels for `llama.cpp`, speculative-decoding graph-slot caching (`LLAMA_GRAPH_SLOTS=1`), formal Lean 4 verification of bit-packing and shared KV-bank bounds, native PyTorch LoRA + online RL training scripts, a C++ MoE/Engram activation tracer, and an isolated Docker evaluation harness — built to run 26B–35B MoE coding agents at 95K–131K context on a single 24 GiB RTX 4090.
+Custom 2.5–3.75 bpw vector-quantization (`VQ4_8`, `VQ4_10`, `VQ4_12`, `VQ4_15`) CUDA kernels for `llama.cpp`, speculative-decoding graph-slot caching (`LLAMA_GRAPH_SLOTS=1`), formal Lean 4 verification of bit-packing and shared KV-bank bounds, native PyTorch LoRA + online RL training scripts, a C++ MoE/Engram activation tracer, and an isolated Docker evaluation harness — built to run 26B–35B MoE coding agents (`Inkling-2-Mini` — 26B looped MoE with 24 physical blocks / 48 passes / 128 experts — and `Qwen4-35B-A3B`) at 95K–131K context on a single 24 GiB RTX 4090.
 
-Read the full technical write-up: **[https://whoekage.github.io](https://whoekage.github.io)** · Model checkpoints & adapters: **[https://huggingface.co/whoekage](https://huggingface.co/whoekage)**
+Read the full technical write-up: **[https://whoekage.github.io](https://whoekage.github.io)** · Strictly stock-weight HF releases (`Inkling-2-Mini-VQ4-GGUF`, `Qwen4-35B-A3B-VQ4-GGUF`): **[https://huggingface.co/whoekage](https://huggingface.co/whoekage)**
 
 ## Architecture Overview
 
@@ -28,7 +28,7 @@ Read the full technical write-up: **[https://whoekage.github.io](https://whoekag
 | `proofs/Proofs/KVRead.lean` | Lean 4 proofs for shared KV-bank read-map refitting (71 theorems) |
 | `viz/llama_trace.cpp` | C++ `cb_eval` tracer for MoE router entropy, active experts, SwiGLU/ReLU² sparsity, and Engram gates |
 | `viz/build_tracer.sh` | Portable build script for `viz/llama_trace.cpp` against a built `llama.cpp` CUDA tree |
-| `lb/ink_model.py` | Differentiable PyTorch implementation of Inkling-2-Mini with packed GGUF/VQ codecs |
+| `lb/ink_model.py` | Differentiable PyTorch implementation of `Inkling-2-Mini` (26B looped MoE: 24 physical blocks, blocks 6–17 looped ×3 = 48 passes, 128 experts/block) with packed GGUF/VQ codecs |
 | `lb/lb_export.py` | GGUF exporter, VQ codebook table generator (`ggml-vq-tables.h`, `vq_tables.npz`), and quantization utilities |
 | `lb/vq_qwen4.py` | Cognition-First VQ4 MoE compressor (+ optional 2D LoRA GGUF merger) for Qwen4-35B-A3B |
 | `lb/ink_alloc.py` | Per-layer MoE bit-allocation solver under a fixed VRAM budget |
